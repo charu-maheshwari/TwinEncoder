@@ -1,0 +1,10 @@
+torch
+numpy
+pandas
+openai
+transformers
+sentence_transformers
+tqdm
+matplotlib
+random
+tiktoken
