@@ -1,11 +1,13 @@
 from sentence_transformers import SentenceTransformer
 from transformers import RobertaModel, RobertaTokenizer, RobertaConfig
-from sentence_transformers import SentenceTransformer
 from torch.utils.data import DataLoader
 from torch.utils.data import Dataset
 import torch
 import torch.nn as nn
 import numpy as np
+import numpy as np
+from torch.nn.utils.rnn import pad_sequence
+from tqdm import tqdm
 
 
 class RobertaTopicModelling(nn.Module):
@@ -228,3 +230,43 @@ class TwinEncoder:
     self.encoder.train(encoder_training)
     self.head.train(head_training)
     return mismatch_count
+  
+  def collate(self, batch):
+
+    texts, labels,  list_topics, list_one_hot, list_openai_embeddings = zip(*batch)
+    # Generate a list of token IDs for each topic in each list of topics
+    # Since positional embeddings are disabled, 512 tokens restriction doesnt matter anymore
+    list_ids = [torch.tensor([self.rob_tokenizer.convert_tokens_to_ids(self.rob_tokenizer.tokenize(topic, add_prefix_space=True))[0] for topic in topics], dtype=torch.long) for topics in list_topics]
+    list_one_hot_tensors = [torch.tensor(x, dtype=torch.float32) for x in list_one_hot]
+
+    pad_id = self.rob_tokenizer.pad_token_id
+    input_ids = pad_sequence(list_ids, batch_first=True, padding_value=pad_id)                                          # input_ids      ~ B, Kmax
+    one_hot_labels = pad_sequence(list_one_hot_tensors, batch_first=True, padding_value=0)                              # one_hot_labels ~ B, Kmax
+    attention_mask = (input_ids != pad_id).long()                                                                       # attention_mask ~ B, Kmax
+
+    # with torch.no_grad(), used if the embedding mdoel id hugging face not api call like openai to prevent wasteful graph computation.
+    openai_external_embeddings = torch.tensor(list_openai_embeddings, dtype=torch.float32)
+
+    return (    input_ids.to(self.device),
+          attention_mask.to(self.device),
+          openai_external_embeddings.to(self.device),
+          one_hot_labels.to(self.device)
+     )
+
+
+class PDFDataset(Dataset):
+  def __init__(self, df):
+    self.df = df
+
+  def __len__(self):
+    return len(self.df)
+
+  def __getitem__(self, idx):
+    row = self.df.iloc[idx]
+    text = row['text']
+    label = row['label']
+    topics = row['topics']
+    one_hot = row['one_hot']
+    external_embedding = row['external_embedding']
+    return text, label, topics, one_hot, external_embedding
+
